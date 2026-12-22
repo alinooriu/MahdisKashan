@@ -10,6 +10,22 @@ import {
 } from '../data/catalog';
 import { OrderRecord } from './CartCheckoutPages';
 
+function useModalBehavior(open: boolean, onClose: () => void) {
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', handleKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', handleKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open, onClose]);
+}
+
 /* --------------------- Installment Calculator Modal --------------------- */
 export const InstallmentModal: React.FC<{
   lang: Lang;
@@ -20,6 +36,7 @@ export const InstallmentModal: React.FC<{
   onClose: () => void;
   onSelectForCheckout: (p: CarpetProduct, size: CarpetSize) => void;
 }> = ({ lang, open, products, initialProduct, initialSize = '12m', onClose, onSelectForCheckout }) => {
+  useModalBehavior(open, onClose);
   const [selectedId, setSelectedId] = useState(initialProduct?.id ?? products[0].id);
   const [size, setSize] = useState<CarpetSize>(initialSize);
   const [downPct, setDownPct] = useState(30);
@@ -199,6 +216,7 @@ export const ShowroomModal: React.FC<{
   open: boolean;
   onClose: () => void;
 }> = ({ lang, open, onClose }) => {
+  useModalBehavior(open, onClose);
   if (!open) return null;
 
   return (
@@ -284,6 +302,7 @@ export const SearchOverlay: React.FC<{
   onClose: () => void;
   onSelect: (p: CarpetProduct) => void;
 }> = ({ lang, open, products, onClose, onSelect }) => {
+  useModalBehavior(open, onClose);
   const [query, setQuery] = useState('');
 
   const results = useMemo(() => {
@@ -378,6 +397,7 @@ export const AccountDrawer: React.FC<{
   onClose: () => void;
   onClearOrders: () => void;
 }> = ({ lang, open, orders, onClose, onClearOrders }) => {
+  useModalBehavior(open, onClose);
   if (!open) return null;
 
   return (

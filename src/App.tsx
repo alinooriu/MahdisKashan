@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CARPET_PRODUCTS,
   CarpetProduct,
@@ -30,6 +30,7 @@ import {
   ShowroomModal,
 } from './components/Modals';
 import { CarpetLoader } from './components/CarpetLoader';
+import { saveOrder, fetchOrders } from './lib/orders';
 
 const STORAGE_KEYS = {
   lang: 'mahdis_lang_v2',
@@ -77,60 +78,32 @@ export default function App() {
     return saved[0] ?? null;
   });
 
+  useEffect(() => {
+    let cancelled = false;
+    fetchOrders(lang)
+      .then((remote) => {
+        if (cancelled) return;
+        setOrders((prev) => {
+          const seen = new Set(remote.map((o) => o.id));
+          const localOnly = prev.filter((o) => !seen.has(o.id));
+          return [...remote, ...localOnly];
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const [installmentOpen, setInstallmentOpen] = useState(false);
   const [installmentProduct, setInstallmentProduct] = useState<CarpetProduct | null>(null);
   const [installmentSize, setInstallmentSize] = useState<CarpetSize>('12m');
   const [showroomOpen, setShowroomOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const loaderTimerRef = useRef<number | null>(null);
-
-  const triggerLoader = (duration = 420) => {
-    if (loaderTimerRef.current) {
-      window.clearTimeout(loaderTimerRef.current);
-    }
-    setIsLoading(true);
-    loaderTimerRef.current = window.setTimeout(() => {
-      setIsLoading(false);
-      loaderTimerRef.current = null;
-    }, duration);
-  };
-
-  useEffect(() => {
-    const handleGlobalClick = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (!target) return;
-      const interactive = target.closest('button, a, [role="button"]');
-      if (!interactive || interactive.hasAttribute('disabled')) return;
-      // Skip loader for modal-close, search, account, language-switcher, and cart-remove actions
-      const isClose =
-        interactive.getAttribute('aria-label') === 'Close' ||
-        interactive.getAttribute('aria-label') === 'Menu' ||
-        interactive.getAttribute('aria-label') === 'Search' ||
-        interactive.getAttribute('aria-label') === 'جستجو' ||
-        interactive.getAttribute('aria-label') === 'Saved items & orders' ||
-        interactive.getAttribute('aria-label') === 'علاقه‌مندی‌ها و سفارش‌ها' ||
-        interactive.getAttribute('aria-label') === 'Shopping bag' ||
-        interactive.getAttribute('aria-label') === 'سبد خرید' ||
-        interactive.getAttribute('aria-label') === 'Decrease' ||
-        interactive.getAttribute('aria-label') === 'Increase' ||
-        interactive.getAttribute('aria-label') === 'Previous items' ||
-        interactive.getAttribute('aria-label') === 'Next items' ||
-        interactive.getAttribute('aria-label') === 'موارد قبلی' ||
-        interactive.getAttribute('aria-label') === 'موارد بعدی';
-      if (!isClose) {
-        triggerLoader(400);
-      }
-    };
-    document.addEventListener('click', handleGlobalClick, true);
-    return () => {
-      document.removeEventListener('click', handleGlobalClick, true);
-      if (loaderTimerRef.current) {
-        window.clearTimeout(loaderTimerRef.current);
-      }
-    };
-  }, []);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState(false);
 
   const activeProduct = useMemo(
     () => CARPET_PRODUCTS.find((p) => p.id === activeProductId) ?? CARPET_PRODUCTS[0],
@@ -226,7 +199,7 @@ export default function App() {
     setInstallmentOpen(true);
   };
 
-  const handleSubmitOrder = (details: {
+  const handleSubmitOrder = async (details: {
     customerName: string;
     phone: string;
     province: string;
@@ -235,6 +208,8 @@ export default function App() {
     postalCode: string;
     paymentMethod: PaymentMethod;
   }) => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
     const orderItems = cart
       .map((item) => {
         const p = CARPET_PRODUCTS.find((x) => x.id === item.productId);
@@ -256,25 +231,31 @@ export default function App() {
     const total = orderItems.reduce((sum, i) => sum + i.lineTotal, 0);
     const itemCount = orderItems.reduce((sum, i) => sum + i.quantity, 0);
 
-    const newOrder: OrderRecord = {
-      id: `MK-${1040 + orders.length + 1}`,
-      items: orderItems,
-      total,
-      itemCount,
-      paymentMethod: details.paymentMethod,
-      customerName: details.customerName,
-      phone: details.phone,
-      province: details.province,
-      city: details.city,
-      address: details.address,
-      postalCode: details.postalCode,
-      createdAt: new Date().toLocaleDateString(lang === 'en' ? 'en-US' : 'fa-IR'),
-    };
-
-    setOrders((prev) => [newOrder, ...prev]);
-    setLastOrder(newOrder);
-    setCart([]);
-    navigateTo('confirmation');
+    try {
+      const saved = await saveOrder(
+        {
+          items: orderItems,
+          total,
+          itemCount,
+          paymentMethod: details.paymentMethod,
+          customerName: details.customerName,
+          phone: details.phone,
+          province: details.province,
+          city: details.city,
+          address: details.address,
+          postalCode: details.postalCode,
+        },
+        lang,
+      );
+      setOrders((prev) => [saved, ...prev]);
+      setLastOrder(saved);
+      setCart([]);
+      navigateTo('confirmation');
+    } catch {
+      setSaveError(true);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -415,7 +396,15 @@ export default function App() {
         onClearOrders={() => setOrders([])}
       />
 
-      <CarpetLoader visible={isLoading} lang={lang} />
+      <CarpetLoader visible={isSubmitting} lang={lang} />
+
+      {saveError && (
+        <div className="fixed bottom-4 inset-x-4 z-[90] mx-auto max-w-md border border-[#6E141E]/40 bg-[#FDF3F3] px-4 py-3 text-center text-[13px] font-semibold text-[#6E141E] shadow-lg">
+          {lang === 'en'
+            ? 'Could not save your order. Please check your connection and try again.'
+            : 'ذخیره سفارش ممکن نشد. اتصال اینترنت را بررسی و دوباره تلاش کنید.'}
+        </div>
+      )}
     </div>
   );
 }
